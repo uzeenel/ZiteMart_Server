@@ -13,10 +13,10 @@ if (require("fs").existsSync(".env.pg")) {
 }
 
 // ==================== TERMII EMAIL HELPER ====================
-async function sendTermiiEmail({ to, subject, html }) {
+async function sendTermiiOTP({ to, code, subject }) {
     try {
         const response = await fetch(
-            `${process.env.TERMII_BASE_URL}/email/send`,
+            `${process.env.TERMII_BASE_URL}/email/otp/send`,
             {
                 method: 'POST',
                 headers: {
@@ -24,10 +24,10 @@ async function sendTermiiEmail({ to, subject, html }) {
                 },
                 body: JSON.stringify({
                     api_key: process.env.TERMII_API_KEY,
-                    to: to,
-                    from: process.env.FROM_EMAIL,
+                    email_configuration_id: process.env.TERMII_EMAIL_CONFIG_ID,
+                    recipient: to,
+                    code: code,
                     subject: subject,
-                    html: html,
                 }),
             }
         );
@@ -35,13 +35,13 @@ async function sendTermiiEmail({ to, subject, html }) {
         const data = await response.json();
 
         if (!response.ok) {
-            console.error('Termii email error:', data);
-            return { success: false, error: data.message || 'Termii request failed' };
+            console.error('Termii OTP error:', data);
+            return { success: false, error: data.message || JSON.stringify(data) };
         }
 
         return { success: true, data };
     } catch (error) {
-        console.error('Termii email exception:', error);
+        console.error('Termii OTP exception:', error);
         return { success: false, error: error.message };
     }
 }
@@ -293,10 +293,10 @@ app.post("/api/register", async (req, res) => {
     // 5. Hash password and create the admin user
     const hashedPassword = await bcrypt.hash(password, 10);
     const userResult = await client.query(
-      `INSERT INTO users (username, password, full_name, role, role_id, is_active, tenant_id) 
-             VALUES ($1, $2, $3, 'admin', $4, 1, $5) 
+      `INSERT INTO users (username, password, full_name, role, role_id, is_active, tenant_id, email) 
+             VALUES ($1, $2, $3, 'admin', $4, 1, $5, $6) 
        RETURNING id, username, full_name, role, tenant_id`,
-      [username, hashedPassword, fullName || username, roleId, tenantId],
+      [username, hashedPassword, fullName || username, roleId, tenantId, email || null],
     );
     const newUser = userResult.rows[0];
 
@@ -335,6 +335,150 @@ app.post("/api/register", async (req, res) => {
 });
 
 // ==================== AUTH ENDPOINTS ====================
+
+app.post("/api/auth/send-verification", async (req, res) => {
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: "Email required" });
+
+    const [users] = await pool.query(
+      "SELECT id, full_name FROM users WHERE email = $1",
+      [email],
+    );
+    if (users.length === 0)
+      return res.status(404).json({ error: "User not found" });
+
+    const user = users[0];
+    const code = Math.floor(100000 + Math.random() * 900000).toString(); // 6 digits
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
+
+    await pool.query(
+      "UPDATE users SET email_verification_code = $1, email_verification_expires_at = $2 WHERE id = $3",
+      [code, expiresAt, user.id],
+    );
+
+    const emailResult = await sendTermiiOTP({
+      to: email,
+      code: code,
+      subject: "ZiteMart Verification Code",
+    });
+
+    if (!emailResult.success) {
+      return res.status(500).json({ error: "Failed to send email" });
+    }
+
+    res.json({ message: "Verification code sent" });
+  } catch (error) {
+    console.error("Send verification error:", error);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+app.post("/api/auth/verify-email", async (req, res) => {
+  try {
+    const { email, code } = req.body;
+    if (!email || !code)
+      return res.status(400).json({ error: "Email and code required" });
+
+    const [users] = await pool.query(
+      "SELECT id, email_verification_expires_at FROM users WHERE email = $1 AND email_verification_code = $2",
+      [email, code],
+    );
+
+    if (users.length === 0)
+      return res.status(400).json({ error: "Invalid code" });
+
+    const user = users[0];
+    if (new Date() > new Date(user.email_verification_expires_at)) {
+      return res.status(400).json({ error: "Code has expired" });
+    }
+
+    await pool.query(
+      "UPDATE users SET email_verified = true, email_verification_code = NULL, email_verification_expires_at = NULL WHERE id = $1",
+      [user.id],
+    );
+
+    res.json({ message: "Email verified successfully" });
+  } catch (error) {
+    console.error("Verify email error:", error);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+app.post("/api/auth/forgot-password", async (req, res) => {
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: "Email required" });
+
+    const [users] = await pool.query("SELECT id FROM users WHERE email = $1", [
+      email,
+    ]);
+    // We return success even if user not found (security best practice)
+    if (users.length === 0)
+      return res.json({
+        message: "If that email exists, a reset code was sent",
+      });
+
+    const user = users[0];
+    const code = Math.floor(100000 + Math.random() * 900000).toString(); // 6 digits
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
+
+    await pool.query(
+      "UPDATE users SET password_reset_code = $1, password_reset_expires_at = $2 WHERE id = $3",
+      [code, expiresAt, user.id],
+    );
+
+    const emailResult = await sendTermiiOTP({
+      to: email,
+      code: code,
+      subject: "ZiteMart Password Reset",
+    });
+
+    if (!emailResult.success) {
+      return res.status(500).json({ error: "Failed to send email" });
+    }
+
+    res.json({ message: "If that email exists, a reset code was sent" });
+  } catch (error) {
+    console.error("Forgot password error:", error);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+app.post("/api/auth/reset-password", async (req, res) => {
+  try {
+    const { email, code, newPassword } = req.body;
+    if (!email || !code || !newPassword)
+      return res
+        .status(400)
+        .json({ error: "Email, code, and new password required" });
+
+    const [users] = await pool.query(
+      "SELECT id, password_reset_expires_at FROM users WHERE email = $1 AND password_reset_code = $2",
+      [email, code],
+    );
+
+    if (users.length === 0)
+      return res.status(400).json({ error: "Invalid code" });
+
+    const user = users[0];
+    if (new Date() > new Date(user.password_reset_expires_at)) {
+      return res.status(400).json({ error: "Code has expired" });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+    await pool.query(
+      "UPDATE users SET password = $1, password_reset_code = NULL, password_reset_expires_at = NULL WHERE id = $2",
+      [hashedPassword, user.id],
+    );
+
+    res.json({ message: "Password reset successfully" });
+  } catch (error) {
+    console.error("Reset password error:", error);
+    res.status(500).json({ error: "Server error" });
+  }
+});
 
 app.post("/api/login", async (req, res) => {
   try {
