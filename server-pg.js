@@ -410,9 +410,10 @@ app.post("/api/auth/forgot-password", async (req, res) => {
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: "Email required" });
 
-    const [users] = await pool.query("SELECT id FROM users WHERE email = $1", [
-      email,
-    ]);
+      const [users] = await pool.query(
+        "SELECT id, tenant_id FROM users WHERE email = $1",
+        [email],
+    );
     // We return success even if user not found (security best practice)
     if (users.length === 0)
       return res.json({
