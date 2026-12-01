@@ -481,7 +481,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
         .json({ error: "Email, code, and new password required" });
 
     const [users] = await pool.query(
-      "SELECT id, password_reset_expires_at FROM users WHERE email = $1 AND password_reset_code = $2",
+      "SELECT id, tenant_id, password_reset_expires_at FROM users WHERE email = $1 AND password_reset_code = $2",
       [email, code],
     );
 
@@ -495,10 +495,24 @@ app.post("/api/auth/reset-password", async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-    await pool.query(
-      "UPDATE users SET password = $1, password_reset_code = NULL, password_reset_expires_at = NULL WHERE id = $2",
-      [hashedPassword, user.id],
-    );
+    // Set RLS context before updating
+    const client = await _pgPool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+        String(user.tenant_id),
+      ]);
+      await client.query(
+        "UPDATE users SET password = $1, password_reset_code = NULL, password_reset_expires_at = NULL WHERE id = $2",
+        [hashedPassword, user.id],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
 
     res.json({ message: "Password reset successfully" });
   } catch (error) {
