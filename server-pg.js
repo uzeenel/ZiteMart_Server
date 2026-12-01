@@ -342,20 +342,33 @@ app.post("/api/auth/send-verification", async (req, res) => {
     if (!email) return res.status(400).json({ error: "Email required" });
 
     const [users] = await pool.query(
-      "SELECT id, full_name FROM users WHERE email = $1",
+      "SELECT id, full_name, tenant_id FROM users WHERE email = $1",
       [email],
     );
     if (users.length === 0)
       return res.status(404).json({ error: "User not found" });
 
     const user = users[0];
-    const code = Math.floor(100000 + Math.random() * 900000).toString(); // 6 digits
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
 
-    await pool.query(
-      "UPDATE users SET email_verification_code = $1, email_verification_expires_at = $2 WHERE id = $3",
-      [code, expiresAt, user.id],
-    );
+    const client = await _pgPool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+        String(user.tenant_id),
+      ]);
+      await client.query(
+        "UPDATE users SET email_verification_code = $1, email_verification_expires_at = $2 WHERE id = $3",
+        [code, expiresAt, user.id],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
 
     const emailResult = await sendTermiiOTP({
       to: email,
@@ -410,24 +423,37 @@ app.post("/api/auth/forgot-password", async (req, res) => {
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: "Email required" });
 
-      const [users] = await pool.query(
-        "SELECT id, tenant_id FROM users WHERE email = $1",
-        [email],
+    const [users] = await pool.query(
+      "SELECT id, tenant_id FROM users WHERE email = $1",
+      [email],
     );
-    // We return success even if user not found (security best practice)
     if (users.length === 0)
       return res.json({
         message: "If that email exists, a reset code was sent",
       });
 
     const user = users[0];
-    const code = Math.floor(100000 + Math.random() * 900000).toString(); // 6 digits
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
 
-    await pool.query(
-      "UPDATE users SET password_reset_code = $1, password_reset_expires_at = $2 WHERE id = $3",
-      [code, expiresAt, user.id],
-    );
+    // Set RLS context before updating
+    const client = await _pgPool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+        String(user.tenant_id),
+      ]);
+      await client.query(
+        "UPDATE users SET password_reset_code = $1, password_reset_expires_at = $2 WHERE id = $3",
+        [code, expiresAt, user.id],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
 
     const emailResult = await sendTermiiOTP({
       to: email,
