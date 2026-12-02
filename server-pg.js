@@ -14,36 +14,36 @@ if (require("fs").existsSync(".env.pg")) {
 
 // ==================== TERMII EMAIL HELPER ====================
 async function sendTermiiOTP({ to, code, subject }) {
-    try {
-        const response = await fetch(
-            `${process.env.TERMII_BASE_URL}/email/otp/send`,
-            {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    api_key: process.env.TERMII_API_KEY,
-                    email_configuration_id: process.env.TERMII_EMAIL_CONFIG_ID,
-                    recipient: to,
-                    code: code,
-                    subject: subject,
-                }),
-            }
-        );
+  try {
+    const response = await fetch(
+      `${process.env.TERMII_BASE_URL}/email/otp/send`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          api_key: process.env.TERMII_API_KEY,
+          email_configuration_id: process.env.TERMII_EMAIL_CONFIG_ID,
+          recipient: to,
+          code: code,
+          subject: subject,
+        }),
+      },
+    );
 
-        const data = await response.json();
+    const data = await response.json();
 
-        if (!response.ok) {
-            console.error('Termii OTP error:', data);
-            return { success: false, error: data.message || JSON.stringify(data) };
-        }
-
-        return { success: true, data };
-    } catch (error) {
-        console.error('Termii OTP exception:', error);
-        return { success: false, error: error.message };
+    if (!response.ok) {
+      console.error("Termii OTP error:", data);
+      return { success: false, error: data.message || JSON.stringify(data) };
     }
+
+    return { success: true, data };
+  } catch (error) {
+    console.error("Termii OTP exception:", error);
+    return { success: false, error: error.message };
+  }
 }
 // Set timezone to West Africa Time (UTC+1)
 process.env.TZ = "Africa/Lagos";
@@ -296,7 +296,14 @@ app.post("/api/register", async (req, res) => {
       `INSERT INTO users (username, password, full_name, role, role_id, is_active, tenant_id, email) 
              VALUES ($1, $2, $3, 'admin', $4, 1, $5, $6) 
        RETURNING id, username, full_name, role, tenant_id`,
-      [username, hashedPassword, fullName || username, roleId, tenantId, email || null],
+      [
+        username,
+        hashedPassword,
+        fullName || username,
+        roleId,
+        tenantId,
+        email || null,
+      ],
     );
     const newUser = userResult.rows[0];
 
@@ -544,7 +551,7 @@ app.post("/api/login", async (req, res) => {
       const [tenants] = await pool.query(
         "SELECT id, slug, status FROM tenants WHERE slug = $1",
         [slug],
-      );      
+      );
       if (tenants.length === 0) {
         return res.status(401).json({ error: "Invalid credentials" });
       }
@@ -572,7 +579,7 @@ app.post("/api/login", async (req, res) => {
         "SELECT * FROM users WHERE username = $1",
         [username],
       );
-      const users = result.rows;      
+      const users = result.rows;
 
       if (users.length === 0) {
         await client.query("ROLLBACK");
@@ -587,7 +594,7 @@ app.post("/api/login", async (req, res) => {
       }
 
       const isValid = await bcrypt.compare(password, user.password);
-      
+
       if (!isValid) {
         await client.query("ROLLBACK");
         return res.status(401).json({ error: "Invalid credentials" });
@@ -612,9 +619,10 @@ app.post("/api/login", async (req, res) => {
 
       const [tenantRows] = await pool.query(
         "SELECT name FROM tenants WHERE id = $1",
-        [user.tenant_id]
+        [user.tenant_id],
       );
-      const tenantName = tenantRows.length > 0 ? tenantRows[0].name : user.username;
+      const tenantName =
+        tenantRows.length > 0 ? tenantRows[0].name : user.username;
       res.json({
         token,
         user: {
@@ -854,29 +862,29 @@ const setTenantContext = async (req, res, next) => {
 const requireActiveSubscription = async (req, res, next) => {
   try {
     const tenantId = req.user.tenant_id;
-        const [tenants] = await pool.query(
-          `SELECT status, subscription_status,
+    const [tenants] = await pool.query(
+      `SELECT status, subscription_status,
               (current_period_end IS NOT NULL AND current_period_end > NOW()) AS in_period
          FROM tenants WHERE id = $1`,
-          [tenantId],
-        );
-        if (tenants.length === 0) {
-          return res.status(403).json({ error: "Tenant not found" });
-        }
-        const tenant = tenants[0];
-        // Allow access while active, OR within the paid-up trial / non-renewing period.
-        const subscriptionUsable =
-          tenant.subscription_status === "active" ||
-          (tenant.subscription_status === "non-renewing" &&
-            tenant.in_period === true);
-        if (!subscriptionUsable) {
-          return res.status(402).json({
-            error: "Subscription required",
-            code: "SUBSCRIPTION_INACTIVE",
-            status: tenant.subscription_status || "none",
-          });
-        }
-        next();
+      [tenantId],
+    );
+    if (tenants.length === 0) {
+      return res.status(403).json({ error: "Tenant not found" });
+    }
+    const tenant = tenants[0];
+    // Allow access while active, OR within the paid-up trial / non-renewing period.
+    const subscriptionUsable =
+      tenant.subscription_status === "active" ||
+      (tenant.subscription_status === "non-renewing" &&
+        tenant.in_period === true);
+    if (!subscriptionUsable) {
+      return res.status(402).json({
+        error: "Subscription required",
+        code: "SUBSCRIPTION_INACTIVE",
+        status: tenant.subscription_status || "none",
+      });
+    }
+    next();
 
     next();
   } catch (error) {
@@ -2153,35 +2161,35 @@ app.post(
   setTenantContext,
   async (req, res) => {
     try {
-            if (req.user.role !== "admin")
-              return res.status(403).json({ error: "Access denied" });
+      if (req.user.role !== "admin")
+        return res.status(403).json({ error: "Access denied" });
 
-            // Check user limit for the tenant's current plan
-            const [planRows] = await pool.query(
-              `SELECT p.max_users 
+      // Check user limit for the tenant's current plan
+      const [planRows] = await pool.query(
+        `SELECT p.max_users 
          FROM tenants t 
          LEFT JOIN plans p ON p.paystack_plan_code = t.paystack_plan_code 
          WHERE t.id = $1`,
-              [req.user.tenant_id],
-            );
-            const maxUsers = planRows[0]?.max_users;
+        [req.user.tenant_id],
+      );
+      const maxUsers = planRows[0]?.max_users;
 
-            if (maxUsers !== null && maxUsers !== undefined) {
-              const [countRows] = await req.db.query(
-                "SELECT COUNT(*)::int AS count FROM users WHERE is_active = 1",
-              );
-              const currentUsers = countRows[0].count;
-              if (currentUsers >= maxUsers) {
-                return res.status(403).json({
-                  error: `Your plan allows up to ${maxUsers} users. Upgrade to Pro to add more.`,
-                  code: "USER_LIMIT_REACHED",
-                  limit: maxUsers,
-                  current: currentUsers,
-                });
-              }
-            }
+      if (maxUsers !== null && maxUsers !== undefined) {
+        const [countRows] = await req.db.query(
+          "SELECT COUNT(*)::int AS count FROM users WHERE is_active = 1",
+        );
+        const currentUsers = countRows[0].count;
+        if (currentUsers >= maxUsers) {
+          return res.status(403).json({
+            error: `Your plan allows up to ${maxUsers} users. Upgrade to Pro to add more.`,
+            code: "USER_LIMIT_REACHED",
+            limit: maxUsers,
+            current: currentUsers,
+          });
+        }
+      }
 
-            const { username, password, fullName, role } = req.body;
+      const { username, password, fullName, role } = req.body;
       const [existing] = await req.db.query(
         "SELECT id FROM users WHERE username = ?",
         [username],
@@ -2199,7 +2207,7 @@ app.post(
       const roleId = roleRows.length > 0 ? roleRows[0].id : null;
 
       const [result] = await req.db.query(
-        "INSERT INTO users (username, password, full_name, role, role_id, tenant_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO users (username, password, full_name, role, role_id, tenant_id, is_active, email_verified) VALUES (?, ?, ?, ?, ?, ?, 1, false) RETURNING id",
         [username, hashedPassword, fullName, role, roleId, req.user.tenant_id],
       );
       res.json({ id: result[0].id, message: "User created successfully" });
