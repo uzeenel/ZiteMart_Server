@@ -544,15 +544,7 @@ app.post("/api/login", async (req, res) => {
       const [tenants] = await pool.query(
         "SELECT id, slug, status FROM tenants WHERE slug = $1",
         [slug],
-      );
-      console.log(
-        "LOGIN DEBUG: slug =",
-        slug,
-        "| tenants found =",
-        tenants.length,
-        "| first =",
-        tenants[0],
-      );
+      );      
       if (tenants.length === 0) {
         return res.status(401).json({ error: "Invalid credentials" });
       }
@@ -580,13 +572,7 @@ app.post("/api/login", async (req, res) => {
         "SELECT * FROM users WHERE username = $1",
         [username],
       );
-      const users = result.rows;
-      console.log(
-        "LOGIN DEBUG: username =",
-        username,
-        "| users found =",
-        users.length,
-      );
+      const users = result.rows;      
 
       if (users.length === 0) {
         await client.query("ROLLBACK");
@@ -601,7 +587,7 @@ app.post("/api/login", async (req, res) => {
       }
 
       const isValid = await bcrypt.compare(password, user.password);
-      console.log("LOGIN DEBUG: bcrypt match =", isValid);
+      
       if (!isValid) {
         await client.query("ROLLBACK");
         return res.status(401).json({ error: "Invalid credentials" });
@@ -647,7 +633,6 @@ app.post("/api/login", async (req, res) => {
       client.release();
     }
   } catch (error) {
-    console.error("Login error:", error);
     res.status(500).json({ error: "Server error" });
   }
 });
