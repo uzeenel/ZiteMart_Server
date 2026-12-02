@@ -663,7 +663,7 @@ const authenticateToken = (req, res, next) => {
 app.get("/api/billing/plans", async (req, res) => {
   try {
     const [plans] = await pool.query(
-      "SELECT id, name, description, amount, interval, features, paystack_plan_code FROM plans WHERE is_active = true ORDER BY amount ASC",
+      "SELECT id, name, description, amount, interval, features, paystack_plan_code, max_users FROM plans WHERE is_active = true ORDER BY amount ASC",
     );
     res.json(plans);
   } catch (error) {
@@ -2153,9 +2153,35 @@ app.post(
   setTenantContext,
   async (req, res) => {
     try {
-      if (req.user.role !== "admin")
-        return res.status(403).json({ error: "Access denied" });
-      const { username, password, fullName, role } = req.body;
+            if (req.user.role !== "admin")
+              return res.status(403).json({ error: "Access denied" });
+
+            // Check user limit for the tenant's current plan
+            const [planRows] = await pool.query(
+              `SELECT p.max_users 
+         FROM tenants t 
+         LEFT JOIN plans p ON p.paystack_plan_code = t.paystack_plan_code 
+         WHERE t.id = $1`,
+              [req.user.tenant_id],
+            );
+            const maxUsers = planRows[0]?.max_users;
+
+            if (maxUsers !== null && maxUsers !== undefined) {
+              const [countRows] = await req.db.query(
+                "SELECT COUNT(*)::int AS count FROM users WHERE is_active = 1",
+              );
+              const currentUsers = countRows[0].count;
+              if (currentUsers >= maxUsers) {
+                return res.status(403).json({
+                  error: `Your plan allows up to ${maxUsers} users. Upgrade to Pro to add more.`,
+                  code: "USER_LIMIT_REACHED",
+                  limit: maxUsers,
+                  current: currentUsers,
+                });
+              }
+            }
+
+            const { username, password, fullName, role } = req.body;
       const [existing] = await req.db.query(
         "SELECT id FROM users WHERE username = ?",
         [username],
